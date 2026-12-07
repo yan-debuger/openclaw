@@ -36,6 +36,28 @@ struct RawEngineBindingDiagnostics {
         { buffer, _ in counter.add(TalkAudioLevel.rms(buffer: buffer)) }
     }
 
+    static func deviceInfo(_ id: AudioObjectID) -> String {
+        var name: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioObjectPropertyName, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        let nameStatus = AudioObjectGetPropertyData(id, &address, 0, nil, &size, &name)
+        var rate = Float64(0)
+        size = UInt32(MemoryLayout<Float64>.size)
+        address.mSelector = kAudioDevicePropertyNominalSampleRate
+        let rateStatus = AudioObjectGetPropertyData(id, &address, 0, nil, &size, &rate)
+        let label = nameStatus == noErr ? (name?.takeRetainedValue() as String? ?? "?") : "err\(nameStatus)"
+        return "\(id):\(label)@\(rateStatus == noErr ? Int(rate) : -1)"
+    }
+
+    static func currentDeviceID(_ input: AVAudioInputNode) -> AudioObjectID {
+        guard let unit = input.audioUnit else { return 0 }
+        var id = AudioObjectID(0)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        _ = AudioUnitGetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &id, &size)
+        return id
+    }
+
     @Test func `raw engine`() async throws {
         guard Self.env["MIC_PROOF"] == "1", Self.env["MIC_PROOF_DIAG"] == "1" else { return }
         let variant = Self.env["MIC_PROOF_DIAG_VARIANT"] ?? "default"
@@ -44,7 +66,7 @@ struct RawEngineBindingDiagnostics {
         var fields: [String: Any] = ["check": "raw", "variant": variant, "label": Self.env["MIC_PROOF_DIAG_LABEL"] ?? "", "defaultInput": defaultUID]
         let engine = AVAudioEngine()
         let input = engine.inputNode
-        fields["deviceBefore"] = Self.currentDevice(input)
+        fields["deviceBefore"] = Self.deviceInfo(Self.currentDeviceID(input))
         fields["inFormatBefore"] = Self.describe(input.inputFormat(forBus: 0))
         fields["outFormatBefore"] = Self.describe(input.outputFormat(forBus: 0))
         if variant.hasPrefix("bind") {
@@ -55,9 +77,30 @@ struct RawEngineBindingDiagnostics {
                 logger: .init(subsystem: "ai.openclaw", category: "proof"), context: "proof")
             fields["resolved"] = resolved.resolvedUID ?? "nil"
         }
-        fields["deviceAfter"] = Self.currentDevice(input)
-        fields["inFormatAfter"] = Self.describe(input.inputFormat(forBus: 0))
-        let format = input.outputFormat(forBus: 0)
+        fields["deviceAfter"] = Self.deviceInfo(Self.currentDeviceID(input))
+        let hardware = input.inputFormat(forBus: 0)
+        fields["inFormatAfter"] = Self.describe(hardware)
+        fields["outFormatBind"] = Self.describe(input.outputFormat(forBus: 0))
+        if variant.hasSuffix("+reset") {
+            engine.reset()
+        }
+        if variant.hasSuffix("+uninit"), let unit = input.audioUnit {
+            fields["uninit"] = "\(AudioUnitUninitialize(unit))/\(AudioUnitInitialize(unit))"
+        }
+        if variant.hasSuffix("+asbd"), let unit = input.audioUnit,
+           let client = AVAudioFormat(
+               standardFormatWithSampleRate: hardware.sampleRate,
+               channels: input.outputFormat(forBus: 0).channelCount)
+        {
+            var asbd = client.streamDescription.pointee
+            fields["asbd"] = "\(AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &asbd, UInt32(MemoryLayout<AudioStreamBasicDescription>.size)))"
+        }
+        var format = input.outputFormat(forBus: 0)
+        if variant.hasSuffix("+hwtap"),
+           let client = AVAudioFormat(standardFormatWithSampleRate: hardware.sampleRate, channels: format.channelCount)
+        {
+            format = client
+        }
         fields["outFormatAfter"] = Self.describe(format)
         let counter = Counter()
         // The tap runs on the render thread; build it outside MainActor isolation.
