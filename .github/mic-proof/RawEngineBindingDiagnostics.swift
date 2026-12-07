@@ -32,9 +32,13 @@ struct RawEngineBindingDiagnostics {
         return status == noErr ? "\(id)" : "err\(status)"
     }
 
-    @Test(arguments: ["default", "bind-selected", "bind-selected+connect", "bind-default"])
-    func `raw engine`(variant: String) async throws {
+    fileprivate nonisolated static func tapBlock(_ counter: Counter) -> AVAudioNodeTapBlock {
+        { buffer, _ in counter.add(TalkAudioLevel.rms(buffer: buffer)) }
+    }
+
+    @Test func `raw engine`() async throws {
         guard Self.env["MIC_PROOF"] == "1", Self.env["MIC_PROOF_DIAG"] == "1" else { return }
+        let variant = Self.env["MIC_PROOF_DIAG_VARIANT"] ?? "default"
         let selected = Self.env["MIC_PROOF_SELECTED_UID"] ?? ""
         let defaultUID = AudioInputDeviceObserver.defaultInputDeviceUID() ?? "nil"
         var fields: [String: Any] = ["check": "raw", "variant": variant, "label": Self.env["MIC_PROOF_DIAG_LABEL"] ?? "", "defaultInput": defaultUID]
@@ -56,9 +60,8 @@ struct RawEngineBindingDiagnostics {
         let format = input.outputFormat(forBus: 0)
         fields["outFormatAfter"] = Self.describe(format)
         let counter = Counter()
-        input.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in
-            counter.add(TalkAudioLevel.rms(buffer: buffer))
-        }
+        // The tap runs on the render thread; build it outside MainActor isolation.
+        input.installTap(onBus: 0, bufferSize: 2048, format: format, block: Self.tapBlock(counter))
         if variant.hasSuffix("+connect") {
             engine.mainMixerNode.outputVolume = 0
             engine.connect(input, to: engine.mainMixerNode, format: format)
