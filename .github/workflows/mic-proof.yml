@@ -90,6 +90,17 @@ jobs:
           swift test --package-path apps/macos --build-system native --filter 'SelectedMicrophoneProofTests' 2>&1 | tail -40
           MIC_PROOF_SPEECH=1 swift test --package-path apps/macos --build-system native --filter 'SelectedMicrophoneProofTests.*speech' 2>&1 | tail -20
 
+      - name: Raw engine diagnostics (default input 2ch, then 16ch)
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          cp .github/mic-proof/RawEngineBindingDiagnostics.swift "$TEST_DIR/"
+          MIC_PROOF_DIAG=1 MIC_PROOF_DIAG_LABEL=default-is-2ch swift test --package-path apps/macos --build-system native --filter 'RawEngineBindingDiagnostics' 2>&1 | grep -E 'mic-diag|passed|failed|error' | tail -20
+          SwitchAudioSource -t input -s "BlackHole 16ch"
+          echo "default input: $(SwitchAudioSource -c -t input)"
+          MIC_PROOF_DIAG=1 MIC_PROOF_DIAG_LABEL=default-is-16ch swift test --package-path apps/macos --build-system native --filter 'RawEngineBindingDiagnostics' 2>&1 | grep -E 'mic-diag|passed|failed|error' | tail -20
+          SwitchAudioSource -t input -s "BlackHole 2ch"
+
       - name: Compare
         run: |
           cat "$MIC_PROOF_OUT" || true
