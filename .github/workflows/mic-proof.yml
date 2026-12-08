@@ -14,8 +14,6 @@ jobs:
     timeout-minutes: 90
     env:
       MIC_PROOF: "1"
-      MIC_PROOF_SELECTED_UID: BlackHole16ch_UID
-      MIC_PROOF_SAY_DEVICE: BlackHole 16ch
       MIC_PROOF_OUT: ${{ github.workspace }}/mic-proof.jsonl
       TEST_DIR: apps/macos/Tests/OpenClawIPCTests
     steps:
@@ -65,6 +63,28 @@ jobs:
       - name: Grant microphone and speech access on this runner
         run: .github/mic-proof/grant-tcc.sh
 
+      - name: Route say to channels 1-2 of BlackHole 16ch
+        run: swift .github/mic-proof/set-stereo.swift "BlackHole 16ch"
+
+      - name: Write scenario runner
+        run: |
+          cat > "$RUNNER_TEMP/run-scenarios.sh" <<'SH'
+          #!/bin/bash
+          # A: default 2ch, selected 16ch. B: default 16ch, selected 2ch. `say` speaks only into the selected input.
+          set -uo pipefail
+          for scenario in A B; do
+            if [[ $scenario == A ]]; then def="BlackHole 2ch"; sel_uid=BlackHole16ch_UID; sel_name="BlackHole 16ch"
+            else def="BlackHole 16ch"; sel_uid=BlackHole2ch_UID; sel_name="BlackHole 2ch"; fi
+            SwitchAudioSource -t input -s "$def" >/dev/null
+            echo "== scenario $scenario: default input $(SwitchAudioSource -c -t input), selected $sel_name"
+            export MIC_PROOF_SCENARIO=$scenario MIC_PROOF_SELECTED_UID=$sel_uid MIC_PROOF_SAY_DEVICE="$sel_name"
+            swift test --package-path apps/macos --build-system native --filter 'SelectedMicrophoneProofTests' 2>&1 | grep -E 'mic-proof|passed|failed|error|signal|Fatal' | tail -12
+            MIC_PROOF_SPEECH=1 swift test --package-path apps/macos --build-system native --filter 'SelectedMicrophoneProofTests.*speech' 2>&1 | grep -E 'mic-proof|passed|failed|error|signal|Fatal' | tail -6
+          done
+          SwitchAudioSource -t input -s "BlackHole 2ch" >/dev/null
+          SH
+          chmod +x "$RUNNER_TEMP/run-scenarios.sh"
+
       - name: Build and run proof against main's capture paths
         continue-on-error: true
         run: |
@@ -77,8 +97,8 @@ jobs:
           git diff --stat
           cp .github/mic-proof/SelectedMicrophoneProofTests.swift "$TEST_DIR/"
           cp .github/mic-proof/MicProofCallSites.main.swift "$TEST_DIR/MicProofCallSites.swift"
-          swift test --package-path apps/macos --build-system native --filter 'SelectedMicrophoneProofTests' 2>&1 | tail -40
-          MIC_PROOF_SPEECH=1 swift test --package-path apps/macos --build-system native --filter 'SelectedMicrophoneProofTests.*speech' 2>&1 | tail -20
+          swift build --package-path apps/macos --build-system native --build-tests 2>&1 | grep -E 'error|Compiling|Build complete' | tail -5
+          "$RUNNER_TEMP/run-scenarios.sh"
 
       - name: Build and run proof against the fix
         continue-on-error: true
@@ -87,24 +107,8 @@ jobs:
           git checkout HEAD -- apps/macos/Sources apps/macos/Tests
           git diff --stat
           cp .github/mic-proof/MicProofCallSites.fixed.swift "$TEST_DIR/MicProofCallSites.swift"
-          swift test --package-path apps/macos --build-system native --filter 'SelectedMicrophoneProofTests' 2>&1 | tail -40
-          MIC_PROOF_SPEECH=1 swift test --package-path apps/macos --build-system native --filter 'SelectedMicrophoneProofTests.*speech' 2>&1 | tail -20
-
-      - name: Raw engine diagnostics (default input 2ch, then 16ch)
-        continue-on-error: true
-        run: |
-          set -uo pipefail
-          cp .github/mic-proof/RawEngineBindingDiagnostics.swift "$TEST_DIR/"
-          for label in default-is-2ch default-is-16ch; do
-            if [[ "$label" == default-is-16ch ]]; then SwitchAudioSource -t input -s "BlackHole 16ch"; fi
-            echo "default input: $(SwitchAudioSource -c -t input)"
-            for variant in default bind-selected+asbd bind-selected+asbd-hwch bind-selected+hwtap; do
-              echo "== $label / $variant"
-              MIC_PROOF_DIAG=1 MIC_PROOF_DIAG_LABEL=$label MIC_PROOF_DIAG_VARIANT=$variant \
-                swift test --package-path apps/macos --build-system native --filter RawEngineBindingDiagnostics 2>&1 | grep -E 'mic-diag|passed|failed|error|signal|Fatal|fatal' | tail -8
-            done
-          done
-          SwitchAudioSource -t input -s "BlackHole 2ch"
+          swift build --package-path apps/macos --build-system native --build-tests 2>&1 | grep -E 'error|Compiling|Build complete' | tail -5
+          "$RUNNER_TEMP/run-scenarios.sh"
 
       - name: Compare
         run: |

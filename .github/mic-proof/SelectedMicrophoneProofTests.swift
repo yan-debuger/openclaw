@@ -41,6 +41,7 @@ struct SelectedMicrophoneProofTests {
     static func record(_ fields: [String: Any]) {
         var fields = fields
         fields["variant"] = MicProofCallSites.variant
+        fields["scenario"] = env["MIC_PROOF_SCENARIO"] ?? ""
         let data = try! JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])
         let line = String(decoding: data, as: UTF8.self)
         print("[mic-proof] \(line)")
