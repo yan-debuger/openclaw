@@ -95,10 +95,10 @@ jobs:
         run: |
           set -uo pipefail
           cp .github/mic-proof/RawEngineBindingDiagnostics.swift "$TEST_DIR/"
-          for label in default-is-2ch; do
+          for label in default-is-2ch default-is-16ch; do
             if [[ "$label" == default-is-16ch ]]; then SwitchAudioSource -t input -s "BlackHole 16ch"; fi
             echo "default input: $(SwitchAudioSource -c -t input)"
-            for variant in default bind-selected bind-selected+reset bind-selected+uninit bind-selected+asbd bind-selected+hwtap; do
+            for variant in default bind-selected+asbd bind-selected+asbd-hwch bind-selected+hwtap; do
               echo "== $label / $variant"
               MIC_PROOF_DIAG=1 MIC_PROOF_DIAG_LABEL=$label MIC_PROOF_DIAG_VARIANT=$variant \
                 swift test --package-path apps/macos --build-system native --filter RawEngineBindingDiagnostics 2>&1 | grep -E 'mic-diag|passed|failed|error|signal|Fatal|fatal' | tail -8

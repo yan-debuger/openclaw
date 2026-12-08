@@ -11,8 +11,28 @@ private final class Counter: @unchecked Sendable {
     private let lock = NSLock()
     private var buffers = 0
     private var peak = 0.0
+    private var channelPeaks: [Float] = []
     func add(_ rms: Double) { self.lock.withLock { self.buffers += 1; self.peak = max(self.peak, rms) } }
+    func addChannels(_ buffer: AVAudioPCMBuffer) {
+        guard let data = buffer.floatChannelData else { return }
+        let channels = Int(buffer.format.channelCount)
+        let frames = Int(buffer.frameLength)
+        let stride = buffer.stride
+        var peaks = [Float](repeating: 0, count: channels)
+        for channel in 0..<channels {
+            let samples = data[buffer.format.isInterleaved ? 0 : channel]
+            for frame in 0..<frames {
+                let index = buffer.format.isInterleaved ? frame * stride + channel : frame
+                peaks[channel] = max(peaks[channel], abs(samples[index]))
+            }
+        }
+        self.lock.withLock {
+            if self.channelPeaks.count < channels { self.channelPeaks += [Float](repeating: 0, count: channels - self.channelPeaks.count) }
+            for channel in 0..<channels { self.channelPeaks[channel] = max(self.channelPeaks[channel], peaks[channel]) }
+        }
+    }
     var snapshot: (Int, Double) { self.lock.withLock { (self.buffers, self.peak) } }
+    var peaks: [Double] { self.lock.withLock { self.channelPeaks.map { (Double($0) * 1000).rounded() / 1000 } } }
 }
 
 @Suite(.serialized)
@@ -33,7 +53,10 @@ struct RawEngineBindingDiagnostics {
     }
 
     fileprivate nonisolated static func tapBlock(_ counter: Counter) -> AVAudioNodeTapBlock {
-        { buffer, _ in counter.add(TalkAudioLevel.rms(buffer: buffer)) }
+        { buffer, _ in
+            counter.add(TalkAudioLevel.rms(buffer: buffer))
+            counter.addChannels(buffer)
+        }
     }
 
     static func deviceInfo(_ id: AudioObjectID) -> String {
@@ -87,10 +110,10 @@ struct RawEngineBindingDiagnostics {
         if variant.hasSuffix("+uninit"), let unit = input.audioUnit {
             fields["uninit"] = "\(AudioUnitUninitialize(unit))/\(AudioUnitInitialize(unit))"
         }
-        if variant.hasSuffix("+asbd"), let unit = input.audioUnit,
+        if variant.contains("+asbd"), let unit = input.audioUnit,
            let client = AVAudioFormat(
                standardFormatWithSampleRate: hardware.sampleRate,
-               channels: input.outputFormat(forBus: 0).channelCount)
+               channels: variant.hasSuffix("+asbd-hwch") ? hardware.channelCount : input.outputFormat(forBus: 0).channelCount)
         {
             var asbd = client.streamDescription.pointee
             fields["asbd"] = "\(AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &asbd, UInt32(MemoryLayout<AudioStreamBasicDescription>.size)))"
@@ -119,6 +142,7 @@ struct RawEngineBindingDiagnostics {
             say.arguments = ["-a", Self.env["MIC_PROOF_SAY_DEVICE"] ?? "", "Hey OpenClaw, diagnostics."]
             try say.run()
             say.waitUntilExit()
+            fields["sayStatus"] = say.terminationStatus
             try await Task.sleep(for: .milliseconds(500))
         } catch {
             fields["startError"] = "\(error)"
@@ -128,6 +152,7 @@ struct RawEngineBindingDiagnostics {
         let (buffers, peak) = counter.snapshot
         fields["buffers"] = buffers
         fields["peakRMS"] = peak
+        fields["channelPeaks"] = counter.peaks
         let data = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])
         print("[mic-diag] \(String(decoding: data, as: UTF8.self))")
     }
