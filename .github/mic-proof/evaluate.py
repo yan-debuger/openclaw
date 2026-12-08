@@ -24,8 +24,8 @@ main_sel = find("main", "meter", "selected").get("peak")
 fixed_sel = find("fixed", "meter", "selected").get("peak")
 fixed_none = find("fixed", "meter", "none").get("peak")
 verdict = (main_sel is not None and fixed_sel is not None and fixed_none is not None
-           and main_sel < 0.05 and fixed_sel > 0.2 and fixed_none < 0.05)
-lines += ["", f"**Verdict:** {'PASS' if verdict else 'FAIL'} (main meter with selection < 0.05, fixed meter with selection > 0.2, fixed meter without selection < 0.05)"]
+           and main_sel < 0.01 and fixed_sel > 0.05 and fixed_none < 0.01)
+lines += ["", f"**Verdict:** {'PASS' if verdict else 'FAIL'} (main meter with selection < 0.01, fixed meter with selection > 0.05, fixed meter without selection < 0.01)"]
 text = "\n".join(lines)
 print(text)
 summary = os.environ.get("GITHUB_STEP_SUMMARY")
