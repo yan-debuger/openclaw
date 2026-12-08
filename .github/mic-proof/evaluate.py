@@ -23,15 +23,25 @@ for r in rows:
         sel = "selected mic" if r["selection"] == "selected" else "none"
         lines.append(f"| {r['scenario']} | {r['variant']} | {r['check']} | {sel} | {peak if peak == '' else round(peak, 4)} | {count} | {note} |")
 
-ok = True
-for scenario in ("A", "B"):
-    main_sel = find(scenario, "main", "meter", "selected").get("peak")
-    fixed_sel = find(scenario, "fixed", "meter", "selected").get("peak")
-    fixed_none = find(scenario, "fixed", "meter", "none").get("peak")
-    passed = (None not in (main_sel, fixed_sel, fixed_none)
-              and main_sel < 0.01 and fixed_sel > 0.05 and fixed_none < 0.01)
-    ok = ok and passed
-    lines.append(f"- Scenario {scenario}: {'PASS' if passed else 'FAIL'} (main meter with selection < 0.01, fixed meter with selection > 0.05, fixed meter without selection < 0.01)")
+def value(scenario, variant, selection, key):
+    return find(scenario, variant, "meter", selection).get(key)
+
+def below(v, limit):
+    return v is not None and v < limit
+
+# B: default 16ch, selected 2ch. Levels: main and "no selection" record the silent default, the fix records the selected mic.
+b_ok = (below(value("B", "main", "selected", "peak"), 0.01)
+        and (value("B", "fixed", "selected", "peak") or 0) > 0.05
+        and below(value("B", "fixed", "none", "peak"), 0.01))
+lines.append(f"- Scenario B (selection): {'PASS' if b_ok else 'FAIL'} (main meter with selection < 0.01, fixed meter with selection > 0.05, fixed meter without selection < 0.01)")
+
+# A: selected 16ch runs at a different sample rate from the default. Checks buffer flow, not level:
+# `say` lands on channel 3 of the 16ch device and a 2-channel client reads channels 1-2.
+a_ok = (below(value("A", "selection-only", "selected", "updates"), 1)
+        and (value("A", "fixed", "selected", "updates") or 0) >= 10
+        and below(value("A", "fixed", "none", "peak"), 0.01))
+lines.append(f"- Scenario A (sample rate): {'PASS' if a_ok else 'FAIL'} (selection forwarded without the rate fix: 0 meter updates; with the fix: >= 10 updates; fixed meter without selection < 0.01). Levels on the 16ch input are not checked: `say` lands on its channel 3.")
+ok = a_ok and b_ok
 text = "\n".join(lines)
 print(text)
 summary = os.environ.get("GITHUB_STEP_SUMMARY")

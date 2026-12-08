@@ -100,6 +100,20 @@ jobs:
           swift build --package-path apps/macos --build-system native --build-tests 2>&1 | grep -E 'error|Compiling|Build complete' | tail -5
           "$RUNNER_TEMP/run-scenarios.sh"
 
+      - name: Build and run proof with the selection forwarded but no sample-rate fix
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          base=dbed7bbde2abceaf4211353260aaefac101303ac
+          git checkout HEAD -- apps/macos/Sources apps/macos/Tests
+          git show "$base:apps/macos/Sources/OpenClaw/AudioInputDeviceObserver.swift" > apps/macos/Sources/OpenClaw/AudioInputDeviceObserver.swift
+          rm "$TEST_DIR/SpeechCaptureInputSelectionTests.swift"
+          git diff --stat
+          cp .github/mic-proof/SelectedMicrophoneProofTests.swift "$TEST_DIR/"
+          sed 's/variant = "fixed"/variant = "selection-only"/' .github/mic-proof/MicProofCallSites.fixed.swift > "$TEST_DIR/MicProofCallSites.swift"
+          swift build --package-path apps/macos --build-system native --build-tests 2>&1 | grep -E 'error|Compiling|Build complete' | tail -5
+          "$RUNNER_TEMP/run-scenarios.sh"
+
       - name: Build and run proof against the fix
         continue-on-error: true
         run: |
